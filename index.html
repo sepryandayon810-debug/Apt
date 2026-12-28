@@ -3986,7 +3986,7 @@ function doPost(e) {
               if (blankForOthers) {
                 text = text
                   .replace(/const OKTANIA_IMPORTED_2026 = \{[\s\S]*?\};\n/, 'const OKTANIA_IMPORTED_2026 = {};\n')
-                  .replace(/if \(seedInitial && !\(customInfo && customInfo\.nama\)\) \{/, 'if (false && seedInitial && !(customInfo && customInfo.nama)) {')
+                  .replace(/const seedInitial = !\(customInfo && customInfo\.emptyStart\);/, 'const seedInitial = false;')
                   .replace(/Apt\. Oktania Nofety, S\.Farm/g, 'Apt. Nama Apoteker, S.Farm')
                   .replace(/PARU DAN NEUROLOGI/g, 'NAMA RUANGAN')
                   .replace(/NIP : 199210112025212115/g, 'NIP : -');
