@@ -581,16 +581,11 @@
     }
 
     .task-row-actions {
-      display: none;
+      display: flex;
       align-items: center;
-      gap: 2px;
+      gap: 3px;
       flex-shrink: 0;
       margin-top: 1px;
-    }
-
-    .logbook-table tbody tr:hover .task-row-actions,
-    .logbook-table tbody tr:focus-within .task-row-actions {
-      display: flex;
     }
 
     .row-mini-btn {
@@ -606,11 +601,47 @@
       padding: 0;
       font-size: 11px;
       line-height: 1;
+      transition: background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
     }
 
     .row-mini-btn:hover {
       background: #E2E8F0;
       color: var(--ink-primary);
+    }
+
+    .row-mini-btn.copy {
+      width: auto;
+      height: 20px;
+      padding: 0 5px;
+      gap: 3px;
+      font-size: 10px;
+      font-weight: 600;
+      background: #F1F5F9;
+      color: #475569;
+      border: 1px solid #E2E8F0;
+    }
+
+    .row-mini-btn.copy:hover {
+      background: #F0FDFA;
+      color: #0F766E;
+      border-color: #99F6E4;
+    }
+
+    .row-mini-btn.copy.copied {
+      background: #ECFDF5;
+      color: #047857;
+      border-color: #6EE7B7;
+    }
+
+    .row-mini-btn.del {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .logbook-table tbody tr:hover .row-mini-btn.del,
+    .logbook-table tbody tr:focus-within .row-mini-btn.del {
+      opacity: 1;
+      pointer-events: auto;
     }
 
     .row-mini-btn.del:hover {
@@ -1410,6 +1441,14 @@
             <span>Acak Variasi</span>
           </button>
 
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-undo-sheet" style="display:none;" title="Batalkan pembagian otomatis terakhir">
+            <span>Urungkan</span>
+          </button>
+
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-restore-original-month" style="display:none;" title="Kembalikan angka bulan ini persis sesuai data asli Google Sheet Oktania">
+            <span>Pulihkan Data Asli</span>
+          </button>
+
           <div class="meta-line" id="status-meta-line">
             <span id="conn-status-text" class="status-text-online">Online</span>
             <span class="meta-sep" aria-hidden="true">·</span>
@@ -1425,6 +1464,12 @@
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
             </svg>
             <span>Install Aplikasi</span>
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-all-rows" title="Salin angka tanggal 1–31 semua baris sekaligus (klik sel Tanggal 1 baris pertama di Google Sheet lalu tekan Ctrl+V)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+            </svg>
+            <span>Salin Semua</span>
           </button>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-export-excel-quick" title="Download Excel 1 tahun lengkap dengan 12 tab JANUARI sampai DESEMBER">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1871,6 +1916,20 @@
         </label>
       </div>
       <button type="button" class="btn btn-primary" style="width:100%;" id="btn-create-profile">Buat &amp; Pindah ke Profil Baru</button>
+    </div>
+  </div>
+
+  <!-- Confirm Overwrite Modal (Pengaman Bagi Otomatis / Acak Variasi) -->
+  <div class="modal-backdrop" id="confirm-distribute-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-dist-title">
+    <div class="modal-card">
+      <h3 id="confirm-dist-title" class="section-heading">Bagi Ulang Angka Harian?</h3>
+      <p class="section-desc" id="confirm-dist-desc" style="margin-top:8px;">
+        Bulan ini sudah memiliki angka harian. Membagi ulang akan mengganti rincian angka per tanggal (total bulanan tetap sama).
+      </p>
+      <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:16px;">
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-cancel-distribute">Batal</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-confirm-distribute">Ya, Bagi Ulang</button>
+      </div>
     </div>
   </div>
 
@@ -2890,6 +2949,14 @@
 
           const actions = document.createElement('div');
           actions.className = 'task-row-actions no-print';
+
+          const btnCopy = document.createElement('button');
+          btnCopy.type = 'button';
+          btnCopy.className = 'row-mini-btn copy';
+          btnCopy.title = 'Salin angka tanggal 1–' + counts.days + ' baris ini (klik kolom Tanggal 1 di Google Sheet lalu Ctrl+V)';
+          btnCopy.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>Salin</span>';
+          btnCopy.addEventListener('click', () => copyRowToSheet(task, rowIdx, sheet, btnCopy));
+          actions.appendChild(btnCopy);
 
           const btnDel = document.createElement('button');
           btnDel.type = 'button';
@@ -4058,13 +4125,115 @@ function doPost(e) {
           setActiveView('sheet');
         });
 
-        // Top Primary CTA: Auto-distribute active month
-        document.getElementById('btn-auto-distribute-top').addEventListener('click', () => {
+        // Undo & Safety-Guarded Distribute helpers
+        let lastUndoSnapshot = null;
+        let pendingDistributeAction = null;
+
+        function sheetHasFilledDailyData(sheet) {
+          return (sheet.tasks || []).some((t) =>
+            Object.values(t.values || {}).some((v) => v !== null && v !== undefined && v !== '' && Number(v) > 0)
+          );
+        }
+
+        function updateRecoveryButtons() {
           const sheet = getActiveSheet();
+          const key = makeMonthKey(sheet.year, sheet.monthIdx);
+          const undoBtn = document.getElementById('btn-undo-sheet');
+          const restoreBtn = document.getElementById('btn-restore-original-month');
+          if (undoBtn) {
+            undoBtn.style.display = (lastUndoSnapshot && lastUndoSnapshot.key === key) ? 'inline-flex' : 'none';
+          }
+          if (restoreBtn) {
+            const hasOrig = !!(OKTANIA_IMPORTED_2026 && OKTANIA_IMPORTED_2026[key]);
+            const curProf = getCurrentProfile();
+            const isOktaniaProf = (curProf && curProf.id === 'p_default') ||
+              String(sheet.nama || '').toLowerCase().includes('oktania');
+            restoreBtn.style.display = (hasOrig && isOktaniaProf) ? 'inline-flex' : 'none';
+          }
+        }
+
+        function executeDistributeWithUndo(label) {
+          const sheet = getActiveSheet();
+          const key = makeMonthKey(sheet.year, sheet.monthIdx);
+          lastUndoSnapshot = {
+            key,
+            sheetClone: JSON.parse(JSON.stringify(sheet))
+          };
           distributeAllTasksInSheet(sheet, appState.template.satRatio);
           persistState(true);
           renderAll();
-          showToast('Seluruh angka bulan ' + MONTHS_ID[sheet.monthIdx] + ' dibagi otomatis (Sabtu lebih sedikit).', 'success');
+          updateRecoveryButtons();
+          showToast(label, 'success');
+        }
+
+        function requestGuardedDistribute(label) {
+          const sheet = getActiveSheet();
+          if (sheetHasFilledDailyData(sheet)) {
+            pendingDistributeAction = () => executeDistributeWithUndo(label);
+            document.getElementById('confirm-dist-desc').textContent =
+              'Bulan ' + MONTHS_ID[sheet.monthIdx] + ' ' + sheet.year +
+              ' sudah memiliki angka harian. Yakin ingin membagi ulang angka per tanggalnya? (Anda tetap bisa klik Urungkan atau Pulihkan Data Asli.)';
+            document.getElementById('confirm-distribute-modal').classList.add('open');
+          } else {
+            executeDistributeWithUndo(label);
+          }
+        }
+
+        document.getElementById('btn-cancel-distribute').addEventListener('click', () => {
+          pendingDistributeAction = null;
+          document.getElementById('confirm-distribute-modal').classList.remove('open');
+        });
+        document.getElementById('confirm-distribute-modal').addEventListener('click', (e) => {
+          if (e.target.id === 'confirm-distribute-modal') {
+            pendingDistributeAction = null;
+            e.target.classList.remove('open');
+          }
+        });
+        document.getElementById('btn-confirm-distribute').addEventListener('click', () => {
+          document.getElementById('confirm-distribute-modal').classList.remove('open');
+          if (pendingDistributeAction) {
+            const fn = pendingDistributeAction;
+            pendingDistributeAction = null;
+            fn();
+          }
+        });
+
+        document.getElementById('btn-undo-sheet').addEventListener('click', () => {
+          if (!lastUndoSnapshot) return;
+          appState.sheets[lastUndoSnapshot.key] = lastUndoSnapshot.sheetClone;
+          lastUndoSnapshot = null;
+          persistState(true);
+          renderAll();
+          updateRecoveryButtons();
+          showToast('Angka dikembalikan ke kondisi sebelum pembagian otomatis.', 'success');
+        });
+
+        document.getElementById('btn-restore-original-month').addEventListener('click', () => {
+          const sheet = getActiveSheet();
+          const key = makeMonthKey(sheet.year, sheet.monthIdx);
+          if (!OKTANIA_IMPORTED_2026 || !OKTANIA_IMPORTED_2026[key]) return;
+          lastUndoSnapshot = {
+            key,
+            sheetClone: JSON.parse(JSON.stringify(sheet))
+          };
+          appState.sheets[key] = JSON.parse(JSON.stringify(OKTANIA_IMPORTED_2026[key]));
+          persistState(true);
+          renderAll();
+          updateRecoveryButtons();
+          showToast('Data asli ' + MONTHS_ID[sheet.monthIdx] + ' ' + sheet.year + ' (Google Sheet Oktania) berhasil dipulihkan!', 'success');
+        });
+
+        // Hook updateRecoveryButtons into renderAll via safe wrapper
+        const _origRenderSheetView = renderSheetView;
+        renderSheetView = function () {
+          _origRenderSheetView();
+          updateRecoveryButtons();
+        };
+
+        // Top Primary CTA: Auto-distribute active month (with safety guard)
+        document.getElementById('btn-auto-distribute-top').addEventListener('click', () => {
+          const sheet = getActiveSheet();
+          requestGuardedDistribute('Seluruh angka bulan ' + MONTHS_ID[sheet.monthIdx] + ' dibagi otomatis (Sabtu lebih sedikit).');
         });
 
         // Year selector
@@ -4078,6 +4247,8 @@ function doPost(e) {
         function onSatRatioChange(val) {
           appState.template.satRatio = Number(val);
           const sheet = getActiveSheet();
+          const key = makeMonthKey(sheet.year, sheet.monthIdx);
+          lastUndoSnapshot = { key, sheetClone: JSON.parse(JSON.stringify(sheet)) };
           distributeAllTasksInSheet(sheet, appState.template.satRatio);
           persistState(true);
           renderAll();
@@ -4102,13 +4273,9 @@ function doPost(e) {
           }
         });
 
-        // Shuffle variation button
+        // Shuffle variation button (with safety guard)
         document.getElementById('btn-shuffle-sheet').addEventListener('click', () => {
-          const sheet = getActiveSheet();
-          distributeAllTasksInSheet(sheet, appState.template.satRatio);
-          persistState(true);
-          renderSheetView();
-          showToast('Variasi harian diacak ulang dengan total bulanan tetap tepat.', 'success');
+          requestGuardedDistribute('Variasi harian diacak ulang dengan total bulanan tetap tepat.');
         });
 
         // Inline sheet header edits
@@ -4321,6 +4488,84 @@ function doPost(e) {
           persistState(true);
           renderSignatureView();
           showToast('Nama berhasil disimpan ke daftar penanda tangan.', 'success');
+        });
+
+        // Copy rows (TSV) for direct Ctrl+V paste into original Google Sheet / Excel
+        async function copyTextToClipboard(text) {
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            try {
+              await navigator.clipboard.writeText(text);
+              return true;
+            } catch (err) {
+              // Fallback below (needed in some iframes or file:// contexts)
+            }
+          }
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.top = '-9999px';
+          ta.style.left = '-9999px';
+          document.body.appendChild(ta);
+          ta.select();
+          ta.setSelectionRange(0, text.length);
+          let ok = false;
+          try {
+            ok = document.execCommand('copy');
+          } catch (e) {
+            ok = false;
+          }
+          document.body.removeChild(ta);
+          return ok;
+        }
+
+        function buildRowTsv(task, sheet) {
+          const days = getDaysInMonth(sheet.year, sheet.monthIdx);
+          const holSet = new Set(sheet.holidays || []);
+          const cols = [];
+          for (let d = 1; d <= days; d++) {
+            if (holSet.has(d)) {
+              cols.push('');
+            } else {
+              const v = task.values ? task.values[d] : null;
+              cols.push((v === null || v === undefined || v === '') ? '' : String(v));
+            }
+          }
+          return cols.join('\t');
+        }
+
+        window.copyRowToSheet = async function (task, rowIdx, sheet, btnEl) {
+          const tsv = buildRowTsv(task, sheet);
+          const ok = await copyTextToClipboard(tsv);
+          if (ok) {
+            if (btnEl) {
+              const prevHtml = btnEl.innerHTML;
+              btnEl.classList.add('copied');
+              btnEl.innerHTML = '<span>✓ Disalin</span>';
+              setTimeout(() => {
+                btnEl.classList.remove('copied');
+                btnEl.innerHTML = prevHtml;
+              }, 1400);
+            }
+            showToast('Baris ' + (rowIdx + 1) + ' disalin! Klik kolom Tanggal 1 di Google Sheet lalu tekan Ctrl+V.', 'success');
+          } else {
+            showToast('Gagal menyalin otomatis. Izinkan akses clipboard browser.', 'error');
+          }
+        };
+
+        async function copyAllRowsToSheet(sheet) {
+          const lines = (sheet.tasks || []).map((t) => buildRowTsv(t, sheet));
+          const tsv = lines.join('\n');
+          const ok = await copyTextToClipboard(tsv);
+          if (ok) {
+            showToast('Semua ' + lines.length + ' baris disalin! Klik baris 1 kolom Tanggal 1 di Google Sheet lalu Ctrl+V.', 'success');
+          } else {
+            showToast('Gagal menyalin otomatis. Izinkan akses clipboard browser.', 'error');
+          }
+        }
+
+        document.getElementById('btn-copy-all-rows').addEventListener('click', () => {
+          copyAllRowsToSheet(getActiveSheet());
         });
 
         // Export & Print triggers (main toolbar Excel button now exports all 12 tabs directly!)
