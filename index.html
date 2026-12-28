@@ -1426,11 +1426,11 @@
             </svg>
             <span>Install Aplikasi</span>
           </button>
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-export-excel-quick">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-export-excel-quick" title="Download Excel 1 tahun lengkap dengan 12 tab JANUARI sampai DESEMBER">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/>
             </svg>
-            <span>Excel</span>
+            <span>Excel (12 Tab)</span>
           </button>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-export-pdf-quick">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1752,7 +1752,10 @@
 
           <div style="display:grid; gap:10px;">
             <button type="button" class="btn btn-primary" style="justify-content:flex-start;" id="btn-download-html">
-              Unduh File index.html Full (Siap Push ke GitHub)
+              Unduh index.html — Khusus Oktania (Ada Data Jan–Sep 2026)
+            </button>
+            <button type="button" class="btn btn-secondary" style="justify-content:flex-start;" id="btn-download-html-blank">
+              Unduh index.html Kosong — Untuk Dibagikan ke Orang Lain
             </button>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <button type="button" class="btn btn-secondary btn-sm" id="btn-dl-sw">Unduh sw.js (Offline)</button>
@@ -3658,45 +3661,98 @@ function doPost(e) {
           }
         }
 
-        // Pure Offline Fallback: SpreadsheetML (.xls) with red columns & borders
-        exportOfflineSpreadsheetML(activeSheet, fileNameBase + '.xls');
+        // Pure Offline Fallback: Genuine Multi-Tab Excel XML (.xls) supporting 1 or 12 Tabs!
+        const sheetsToExport = [];
+        if (allYear) {
+          for (let m = 0; m < 12; m++) {
+            const key = makeMonthKey(appState.activeYear, m);
+            sheetsToExport.push(appState.sheets[key] || createMonthSheet(
+              appState.activeYear,
+              m,
+              appState.template,
+              activeSheet.tasks.map((t) => ({ id: t.id, name: t.name, mode: t.mode, mirrorId: t.mirrorId, targetTotal: 0 })),
+              false
+            ));
+          }
+        } else {
+          sheetsToExport.push(activeSheet);
+        }
+        exportOfflineMultiTabExcelXML(sheetsToExport, fileNameBase + '.xls');
       }
 
-      function exportOfflineSpreadsheetML(sheet, fileName) {
-        const days = getDaysInMonth(sheet.year, sheet.monthIdx);
-        const holidaySet = new Set(sheet.holidays);
-        let html = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8"><style>' +
-          'table{border-collapse:collapse;font-family:Arial,sans-serif;font-size:10pt;}' +
-          'td,th{border:1px solid #000;padding:3px;text-align:center;}' +
-          '.left{text-align:left;}.hol{background:#FF0000;color:#FFFFFF;}.noborder td{border:none;text-align:left;}' +
-          '</style></head><body>';
-        html += '<table class="noborder"><tr><td colspan="' + (days + 3) + '" style="text-align:center;font-weight:bold;font-size:12pt;">' + escapeHtml(sheet.title) + '</td></tr>';
-        html += '<tr><td><b>NAMA</b></td><td colspan="' + (days + 2) + '">: ' + escapeHtml(sheet.nama) + '</td></tr>';
-        html += '<tr><td><b>RUANGAN</b></td><td colspan="' + (days + 2) + '">: ' + escapeHtml(sheet.ruangan) + '</td></tr>';
-        html += '<tr><td><b>BULAN</b></td><td colspan="' + (days + 2) + '">: ' + MONTHS_ID[sheet.monthIdx] + '</td></tr></table><br/>';
-        html += '<table><thead><tr><th rowspan="2">NO</th><th rowspan="2">URAIAN TUGAS</th><th colspan="' + days + '">TANGGAL</th><th rowspan="2">TOTAL</th></tr><tr>';
-        for (let d = 1; d <= days; d++) {
-          html += '<th class="' + (holidaySet.has(d) ? 'hol' : '') + '">' + d + '</th>';
-        }
-        html += '</tr></thead><tbody>';
-        sheet.tasks.forEach((task, idx) => {
-          html += '<tr><td>' + (idx + 1) + '</td><td class="left">' + escapeHtml(task.name) + '</td>';
-          for (let d = 1; d <= days; d++) {
-            if (holidaySet.has(d)) html += '<td class="hol"></td>';
-            else html += '<td>' + (task.values[d] ?? '') + '</td>';
-          }
-          html += '<td><b>' + computeRowTotal(task, sheet) + '</b></td></tr>';
-        });
-        html += '</tbody></table><br/><table class="noborder">';
-        html += '<tr><td></td><td colspan="12">' + escapeHtml(sheet.signature.leftLabel) + '</td><td colspan="12">' + escapeHtml(sheet.signature.rightDate) + '</td></tr>';
-        html += '<tr><td></td><td colspan="12">' + escapeHtml(sheet.signature.leftRole) + '</td><td colspan="12">' + escapeHtml(sheet.signature.rightRole) + '</td></tr>';
-        html += '<tr><td colspan="25" style="height:45px;"></td></tr>';
-        html += '<tr><td></td><td colspan="12"><b>' + escapeHtml(sheet.signature.leftName) + '</b></td><td colspan="12"><b>' + escapeHtml(sheet.signature.rightName) + '</b></td></tr>';
-        html += '<tr><td></td><td colspan="12">' + escapeHtml(sheet.signature.leftNip) + '</td><td colspan="12">' + escapeHtml(sheet.signature.rightNip) + '</td></tr>';
-        html += '</table></body></html>';
+      function escapeXml(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&apos;');
+      }
 
-        downloadBlob(new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8' }), fileName);
-        showToast('File Excel (mode offline) berhasil diunduh: ' + fileName, 'success');
+      function exportOfflineMultiTabExcelXML(sheetsList, fileName) {
+        let xml = '<?xml version="1.0" encoding="UTF-8"?>\n' +
+          '<?mso-application progid="Excel.Sheet"?>\n' +
+          '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">\n' +
+          '<Styles>\n' +
+          '<Style ss:ID="Title"><Font ss:Bold="1" ss:Size="12"/><Alignment ss:Horizontal="Center" ss:Vertical="Center"/></Style>\n' +
+          '<Style ss:ID="MetaBold"><Font ss:Bold="1" ss:Size="10"/></Style>\n' +
+          '<Style ss:ID="Head"><Font ss:Bold="1" ss:Size="9"/><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1"/></Borders></Style>\n' +
+          '<Style ss:ID="HeadRed"><Font ss:Bold="1" ss:Size="9" ss:Color="#FFFFFF"/><Interior ss:Color="#FF0000" ss:Pattern="Solid"/><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1"/></Borders></Style>\n' +
+          '<Style ss:ID="Cell"><Font ss:Size="9"/><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1"/></Borders></Style>\n' +
+          '<Style ss:ID="CellLeft"><Font ss:Size="9"/><Alignment ss:Horizontal="Left" ss:Vertical="Center" ss:WrapText="1"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1"/></Borders></Style>\n' +
+          '<Style ss:ID="CellBold"><Font ss:Bold="1" ss:Size="9"/><Alignment ss:Horizontal="Center" ss:Vertical="Center"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1"/></Borders></Style>\n' +
+          '<Style ss:ID="CellRed"><Interior ss:Color="#FF0000" ss:Pattern="Solid"/><Borders><Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Left" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1"/><Border ss:Position="Top" ss:LineStyle="Continuous" ss:Weight="1"/></Borders></Style>\n' +
+          '</Styles>\n';
+
+        sheetsList.forEach((sheet) => {
+          const days = getDaysInMonth(sheet.year, sheet.monthIdx);
+          const holidaySet = new Set(sheet.holidays);
+          const rightColIdx = Math.max(4, Math.floor((days + 3) * 0.56));
+          xml += '<Worksheet ss:Name="' + escapeXml(MONTHS_ID[sheet.monthIdx]) + '"><Table>\n';
+          xml += '<Column ss:Width="28"/><Column ss:Width="220"/>';
+          for (let d = 1; d <= days; d++) xml += '<Column ss:Width="24"/>';
+          xml += '<Column ss:Width="44"/>\n';
+          xml += '<Row><Cell ss:MergeAcross="' + (days + 2) + '" ss:StyleID="Title"><Data ss:Type="String">' + escapeXml(sheet.title) + '</Data></Cell></Row>\n';
+          xml += '<Row/>\n';
+          xml += '<Row><Cell ss:StyleID="MetaBold"><Data ss:Type="String">NAMA</Data></Cell><Cell><Data ss:Type="String">: ' + escapeXml(sheet.nama) + '</Data></Cell></Row>\n';
+          xml += '<Row><Cell ss:StyleID="MetaBold"><Data ss:Type="String">RUANGAN</Data></Cell><Cell><Data ss:Type="String">: ' + escapeXml(sheet.ruangan) + '</Data></Cell></Row>\n';
+          xml += '<Row><Cell ss:StyleID="MetaBold"><Data ss:Type="String">BULAN</Data></Cell><Cell><Data ss:Type="String">: ' + escapeXml(MONTHS_ID[sheet.monthIdx]) + '</Data></Cell></Row>\n';
+          xml += '<Row/>\n';
+          xml += '<Row><Cell ss:MergeDown="1" ss:StyleID="Head"><Data ss:Type="String">NO</Data></Cell><Cell ss:MergeDown="1" ss:StyleID="Head"><Data ss:Type="String">URAIAN TUGAS</Data></Cell><Cell ss:MergeAcross="' + (days - 1) + '" ss:StyleID="Head"><Data ss:Type="String">TANGGAL</Data></Cell><Cell ss:MergeDown="1" ss:StyleID="Head"><Data ss:Type="String">TOTAL</Data></Cell></Row>\n';
+          xml += '<Row>';
+          for (let d = 1; d <= days; d++) {
+            const idxAttr = d === 1 ? ' ss:Index="3"' : '';
+            xml += '<Cell' + idxAttr + ' ss:StyleID="' + (holidaySet.has(d) ? 'HeadRed' : 'Head') + '"><Data ss:Type="Number">' + d + '</Data></Cell>';
+          }
+          xml += '</Row>\n';
+          sheet.tasks.forEach((task, idx) => {
+            xml += '<Row><Cell ss:StyleID="Cell"><Data ss:Type="Number">' + (idx + 1) + '</Data></Cell><Cell ss:StyleID="CellLeft"><Data ss:Type="String">' + escapeXml(task.name) + '</Data></Cell>';
+            for (let d = 1; d <= days; d++) {
+              if (holidaySet.has(d)) {
+                xml += '<Cell ss:StyleID="CellRed"/>';
+              } else {
+                const v = task.values[d];
+                if (v !== null && v !== undefined && v !== '') {
+                  xml += '<Cell ss:StyleID="Cell"><Data ss:Type="Number">' + Number(v) + '</Data></Cell>';
+                } else {
+                  xml += '<Cell ss:StyleID="Cell"/>';
+                }
+              }
+            }
+            xml += '<Cell ss:StyleID="CellBold"><Data ss:Type="Number">' + computeRowTotal(task, sheet) + '</Data></Cell></Row>\n';
+          });
+          xml += '<Row/><Row/>\n';
+          xml += '<Row><Cell ss:Index="2"><Data ss:Type="String">' + escapeXml(sheet.signature.leftLabel) + '</Data></Cell><Cell ss:Index="' + rightColIdx + '"><Data ss:Type="String">' + escapeXml(sheet.signature.rightDate) + '</Data></Cell></Row>\n';
+          xml += '<Row><Cell ss:Index="2"><Data ss:Type="String">' + escapeXml(sheet.signature.leftRole) + '</Data></Cell><Cell ss:Index="' + rightColIdx + '"><Data ss:Type="String">' + escapeXml(sheet.signature.rightRole) + '</Data></Cell></Row>\n';
+          xml += '<Row/><Row/><Row/><Row/>\n';
+          xml += '<Row><Cell ss:Index="2" ss:StyleID="MetaBold"><Data ss:Type="String">' + escapeXml(sheet.signature.leftName) + '</Data></Cell><Cell ss:Index="' + rightColIdx + '" ss:StyleID="MetaBold"><Data ss:Type="String">' + escapeXml(sheet.signature.rightName) + '</Data></Cell></Row>\n';
+          xml += '<Row><Cell ss:Index="2"><Data ss:Type="String">' + escapeXml(sheet.signature.leftNip) + '</Data></Cell><Cell ss:Index="' + rightColIdx + '"><Data ss:Type="String">' + escapeXml(sheet.signature.rightNip) + '</Data></Cell></Row>\n';
+          xml += '</Table></Worksheet>\n';
+        });
+
+        xml += '</Workbook>';
+        downloadBlob(new Blob([xml], { type: 'application/vnd.ms-excel;charset=utf-8' }), fileName);
+        showToast('File Excel (' + sheetsList.length + ' tab) berhasil diunduh: ' + fileName, 'success');
       }
 
       /* -----------------------------------------------------------------------
@@ -3918,7 +3974,7 @@ function doPost(e) {
         }
       }
 
-      async function downloadStandaloneHtml() {
+      async function downloadStandaloneHtml(blankForOthers) {
         const candidates = ['./logbook-apoteker.html', './index.html'];
         for (const path of candidates) {
           try {
@@ -3927,15 +3983,29 @@ function doPost(e) {
               let text = await resp.text();
               // Strip any Vite dev-server client script if served from dev mode
               text = text.replace(/<script[^>]*\/@vite\/client[^>]*><\/script>\s*/gi, '');
-              downloadBlob(new Blob([text], { type: 'text/html;charset=utf-8' }), 'index.html');
-              showToast('File index.html full berhasil diunduh (siap push ke GitHub).', 'success');
+              if (blankForOthers) {
+                text = text
+                  .replace(/const OKTANIA_IMPORTED_2026 = \{[\s\S]*?\};\n/, 'const OKTANIA_IMPORTED_2026 = {};\n')
+                  .replace(/if \(seedInitial && !\(customInfo && customInfo\.nama\)\) \{/, 'if (false && seedInitial && !(customInfo && customInfo.nama)) {')
+                  .replace(/Apt\. Oktania Nofety, S\.Farm/g, 'Apt. Nama Apoteker, S.Farm')
+                  .replace(/PARU DAN NEUROLOGI/g, 'NAMA RUANGAN')
+                  .replace(/NIP : 199210112025212115/g, 'NIP : -');
+              }
+              const outFile = blankForOthers ? 'index-kosong-untuk-umum.html' : 'index.html';
+              downloadBlob(new Blob([text], { type: 'text/html;charset=utf-8' }), outFile);
+              showToast(
+                blankForOthers
+                  ? 'File HTML kosong (tanpa data Oktania) berhasil diunduh: ' + outFile
+                  : 'File index.html khusus Oktania berhasil diunduh.',
+                'success'
+              );
               return;
             }
           } catch (e) {}
         }
         const html = '<!doctype html>\n' + document.documentElement.outerHTML;
-        downloadBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), 'index.html');
-        showToast('File index.html berhasil diunduh.', 'success');
+        downloadBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), blankForOthers ? 'index-kosong-untuk-umum.html' : 'index.html');
+        showToast('File HTML berhasil diunduh.', 'success');
       }
 
       async function downloadStaticAsset(relPath, outName, mime) {
@@ -4253,8 +4323,8 @@ function doPost(e) {
           showToast('Nama berhasil disimpan ke daftar penanda tangan.', 'success');
         });
 
-        // Export & Print triggers
-        document.getElementById('btn-export-excel-quick').addEventListener('click', () => exportExcel(false));
+        // Export & Print triggers (main toolbar Excel button now exports all 12 tabs directly!)
+        document.getElementById('btn-export-excel-quick').addEventListener('click', () => exportExcel(true));
         document.getElementById('btn-export-excel-month').addEventListener('click', () => exportExcel(false));
         document.getElementById('btn-export-excel-year').addEventListener('click', () => exportExcel(true));
         document.getElementById('btn-export-pdf-quick').addEventListener('click', exportPDF);
@@ -4266,7 +4336,8 @@ function doPost(e) {
         });
 
         // Download Standalone HTML & Companion PWA Files
-        document.getElementById('btn-download-html').addEventListener('click', downloadStandaloneHtml);
+        document.getElementById('btn-download-html').addEventListener('click', () => downloadStandaloneHtml(false));
+        document.getElementById('btn-download-html-blank').addEventListener('click', () => downloadStandaloneHtml(true));
         document.getElementById('btn-dl-sw').addEventListener('click', () => downloadStaticAsset('./sw.js', 'sw.js', 'application/javascript;charset=utf-8'));
         document.getElementById('btn-dl-manifest').addEventListener('click', () => downloadStaticAsset('./manifest.webmanifest', 'manifest.webmanifest', 'application/manifest+json;charset=utf-8'));
         document.getElementById('btn-dl-icon').addEventListener('click', () => downloadStaticAsset('./icon.svg', 'icon.svg', 'image/svg+xml;charset=utf-8'));
