@@ -1854,7 +1854,8 @@
             <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-gas">Salin Kode Script</button>
           </div>
           <p style="font-size:12px; color:var(--ink-muted); margin:6px 0 8px;">
-            Buka Google Sheet Anda → <strong>Ekstensi → Apps Script</strong> → tempel kode di bawah → klik <strong>Terapkan → Deployment baru → Aplikasi web (Akses: Siapa saja)</strong> → salin URL-nya ke kolom di atas.
+            Buka Google Sheet Anda → <strong>Ekstensi → Apps Script</strong> → tempel kode di bawah → klik <strong>Terapkan → Deployment baru → Aplikasi web (Akses: Siapa saja)</strong> → salin URL <code>.../exec</code> ke kolom di atas.
+            <br /><em>Catatan:</em> Jika baru pertama kali menghubungkan, klik <strong>Kirim ke Google Sheets</strong> dulu (atau jika sudah ada tab <code>JANUARI–DESEMBER</code> di Sheet, <strong>Ambil dari Google Sheets</strong> otomatis membacanya). Jika mengganti kode script, wajib pilih <strong>Versi baru</strong> saat Terapkan ulang.
           </p>
           <pre class="code-box" id="gas-code-preview"></pre>
         </div>
@@ -3428,93 +3429,382 @@
          RENDERING: VIEW 4 — SYNC & EXPORT
          ----------------------------------------------------------------------- */
       const GAS_SCRIPT_CODE = `// Tempel kode ini di Google Sheet -> Ekstensi -> Apps Script
-// Lalu klik Terapkan -> Deployment baru -> Aplikasi web (Akses: Siapa saja)
-// Mendukung MULTI-PROFIL: data tiap apoteker disimpan terpisah berdasarkan profileId!
+// Lalu klik Terapkan -> Deployment baru -> Aplikasi web (Jalankan sebagai: Saya, Akses: Siapa saja)
+// Jika mengupdate kode lama: klik Terapkan -> Kelola deployment -> Edit (pensil) -> Versi baru -> Terapkan
+// Mendukung MULTI-PROFIL tanpa batas ukuran 9KB (disimpan di tab tersembunyi _LOGBOOK_DB)
+
+var DB_SHEET_NAME = '_LOGBOOK_DB';
+var MONTHS_ID = ['JANUARI','FEBRUARI','MARET','APRIL','MEI','JUNI','JULI','AGUSTUS','SEPTEMBER','OKTOBER','NOVEMBER','DESEMBER'];
+
+function jsonOut_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function getDbSheet_(ss) {
+  var sh = ss.getSheetByName(DB_SHEET_NAME);
+  if (!sh) {
+    sh = ss.insertSheet(DB_SHEET_NAME);
+    sh.getRange(1, 1, 1, 3).setValues([['profileId', 'updatedAt', 'json_chunk_1']]);
+    try { sh.hideSheet(); } catch (e) {}
+  }
+  return sh;
+}
+
+function saveProfileJson_(ss, profileId, jsonStr) {
+  var sh = getDbSheet_(ss);
+  var CHUNK = 35000;
+  var chunks = [];
+  for (var i = 0; i < jsonStr.length; i += CHUNK) {
+    chunks.push(jsonStr.slice(i, i + CHUNK));
+  }
+  if (!chunks.length) chunks.push('');
+  var rowVals = [profileId, new Date().toISOString()].concat(chunks);
+
+  var lastRow = sh.getLastRow();
+  var targetRow = -1;
+  if (lastRow >= 2) {
+    var ids = sh.getRange(2, 1, lastRow - 1, 1).getValues();
+    for (var r = 0; r < ids.length; r++) {
+      if (String(ids[r][0]) === String(profileId)) {
+        targetRow = r + 2;
+        break;
+      }
+    }
+  }
+  if (targetRow === -1) targetRow = Math.max(2, lastRow + 1);
+
+  var prevCols = Math.max(sh.getLastColumn(), rowVals.length);
+  while (rowVals.length < prevCols) rowVals.push('');
+  sh.getRange(targetRow, 1, 1, rowVals.length).setValues([rowVals]);
+}
+
+function loadProfileJson_(ss, profileId) {
+  var sh = ss.getSheetByName(DB_SHEET_NAME);
+  if (sh && sh.getLastRow() >= 2) {
+    var data = sh.getDataRange().getValues();
+    for (var r = 1; r < data.length; r++) {
+      if (String(data[r][0]) === String(profileId)) {
+        var joined = data[r].slice(2).join('');
+        if (joined) return joined;
+      }
+    }
+  }
+  // Fallback ke penyimpanan lama (PropertiesService) jika ada
+  var props = PropertiesService.getDocumentProperties();
+  return props.getProperty('LOGBOOK_APOTEKER_' + profileId) || props.getProperty('LOGBOOK_APOTEKER_JSON') || '';
+}
+
+function isRedBg_(hex) {
+  if (!hex || typeof hex !== 'string') return false;
+  var h = hex.replace('#', '').trim().toLowerCase();
+  if (h.length !== 6) return false;
+  var r = parseInt(h.slice(0, 2), 16);
+  var g = parseInt(h.slice(2, 4), 16);
+  var b = parseInt(h.slice(4, 6), 16);
+  return r >= 180 && g <= 110 && b <= 110;
+}
+
+function importExistingTabs_(ss, yearHint) {
+  var allSheets = ss.getSheets();
+  var importedSheets = {};
+  var detectedYear = Number(yearHint) || new Date().getFullYear();
+  var detectedNama = '';
+  var detectedRuangan = '';
+  var firstMonthIdx = null;
+
+  for (var sIdx = 0; sIdx < allSheets.length; sIdx++) {
+    var sh = allSheets[sIdx];
+    var nameUp = sh.getName().toUpperCase().trim();
+    if (nameUp === DB_SHEET_NAME) continue;
+
+    var monthIdx = -1;
+    for (var m = 0; m < MONTHS_ID.length; m++) {
+      if (nameUp === MONTHS_ID[m] || nameUp.indexOf(MONTHS_ID[m] + ' ') !== -1 || nameUp.indexOf(' ' + MONTHS_ID[m]) !== -1) {
+        monthIdx = m;
+        break;
+      }
+    }
+    if (monthIdx === -1) continue;
+
+    var range = sh.getDataRange();
+    if (range.getNumRows() < 9 || range.getNumColumns() < 10) continue;
+    var vals = range.getValues();
+    var bgs = range.getBackgrounds();
+
+    // Deteksi tahun dari nama tab atau isi tanggal TTD
+    var yMatch = nameUp.match(/20\\d\\d/);
+    var sheetYear = yMatch ? Number(yMatch[0]) : detectedYear;
+    if (!yMatch) {
+      for (var rScan = 0; rScan < vals.length; rScan++) {
+        for (var cScan = 0; cScan < vals[rScan].length; cScan++) {
+          var cellTxt = String(vals[rScan][cScan] || '');
+          var mYr = cellTxt.match(/\\b(202[4-9]|203\\d)\\b/);
+          if (mYr) { sheetYear = Number(mYr[1]); break; }
+        }
+      }
+    }
+
+    // Cari baris header "URAIAN TUGAS" dan baris angka tanggal 1..31
+    var dateRow = -1;
+    var dayStartCol = -1;
+    for (var r = 0; r < Math.min(15, vals.length); r++) {
+      for (var c = 0; c < Math.min(8, vals[r].length - 5); c++) {
+        if (Number(vals[r][c]) === 1 && Number(vals[r][c + 1]) === 2 && Number(vals[r][c + 2]) === 3) {
+          dateRow = r;
+          dayStartCol = c;
+          break;
+        }
+      }
+      if (dateRow !== -1) break;
+    }
+    if (dateRow === -1) continue;
+
+    // Ekstrak NAMA & RUANGAN
+    var nama = '';
+    var ruangan = '';
+    for (var mr = 0; mr < dateRow; mr++) {
+      var rowJoined = vals[mr].map(function(x){ return String(x || '').trim(); }).filter(Boolean).join(' ');
+      if (/^NAMA\\b/i.test(rowJoined)) {
+        nama = rowJoined.replace(/^NAMA\\s*:?\\s*/i, '').trim();
+      } else if (/^RUANGAN\\b/i.test(rowJoined)) {
+        ruangan = rowJoined.replace(/^RUANGAN\\s*:?\\s*/i, '').trim();
+      }
+    }
+    if (nama && !detectedNama) detectedNama = nama;
+    if (ruangan && !detectedRuangan) detectedRuangan = ruangan;
+
+    var daysInMonth = new Date(sheetYear, monthIdx + 1, 0).getDate();
+    var holidays = [];
+    for (var d = 1; d <= daysInMonth; d++) {
+      var colIdx = dayStartCol + (d - 1);
+      if (colIdx < bgs[dateRow].length) {
+        var hdrRed = isRedBg_(bgs[dateRow][colIdx]);
+        var firstDataRed = (dateRow + 1 < bgs.length) ? isRedBg_(bgs[dateRow + 1][colIdx]) : false;
+        if (hdrRed || firstDataRed) holidays.push(d);
+      }
+    }
+    var holSet = {};
+    holidays.forEach(function(d){ holSet[d] = true; });
+
+    // Baca baris tugas
+    var tasks = [];
+    for (var tr = dateRow + 1; tr < vals.length; tr++) {
+      var noVal = String(vals[tr][0] || '').trim();
+      var taskName = String(vals[tr][1] || '').trim();
+      if (!taskName && !noVal) break;
+      if (/mengetahui|kepala\\s+instalasi|apoteker/i.test(taskName) && !/^\\d+$/.test(noVal)) break;
+      if (!taskName) continue;
+
+      var valuesObj = {};
+      var rowSum = 0;
+      for (var dd = 1; dd <= daysInMonth; dd++) {
+        var cIdx = dayStartCol + (dd - 1);
+        if (holSet[dd]) {
+          valuesObj[dd] = null;
+        } else {
+          var rawCell = (cIdx < vals[tr].length) ? vals[tr][cIdx] : '';
+          if (rawCell !== '' && rawCell !== null && rawCell !== undefined && !isNaN(Number(rawCell))) {
+            var numVal = Math.round(Number(rawCell));
+            valuesObj[dd] = numVal;
+            rowSum += numVal;
+          } else {
+            valuesObj[dd] = null;
+          }
+        }
+      }
+      tasks.push({
+        id: 't' + (tasks.length + 1),
+        name: taskName,
+        mode: 'auto-daily',
+        targetTotal: rowSum,
+        values: valuesObj
+      });
+    }
+
+    if (!tasks.length) continue;
+    if (firstMonthIdx === null) {
+      firstMonthIdx = monthIdx;
+      detectedYear = sheetYear;
+    }
+
+    var key = sheetYear + '-' + String(monthIdx + 1).padStart(2, '0');
+    importedSheets[key] = {
+      year: sheetYear,
+      monthIdx: monthIdx,
+      title: String(vals[0][0] || 'LOGBOOK APOTEKER').trim() || 'LOGBOOK APOTEKER',
+      nama: nama || detectedNama || 'Apt. Nama Apoteker, S.Farm',
+      ruangan: ruangan || detectedRuangan || 'RUANGAN',
+      holidays: holidays,
+      tasks: tasks,
+      signature: {
+        leftLabel: 'Mengetahui,',
+        leftRole: 'Kepala Instalasi Farmasi',
+        leftName: 'Apt. Syafaruddin, S.Farm',
+        leftNip: 'NIP : 19861015 201001 1 007',
+        rightDate: 'Sungai Penuh, ' + daysInMonth + ' ' + MONTHS_ID[monthIdx] + ' ' + sheetYear,
+        rightRole: 'Apoteker',
+        rightName: nama || detectedNama || 'Apt. Nama Apoteker, S.Farm',
+        rightNip: ''
+      }
+    };
+  }
+
+  if (!Object.keys(importedSheets).length) return null;
+  return {
+    version: 2,
+    activeYear: detectedYear,
+    activeMonthIdx: firstMonthIdx !== null ? firstMonthIdx : 0,
+    template: {
+      title: 'LOGBOOK APOTEKER',
+      nama: detectedNama || 'Apt. Nama Apoteker, S.Farm',
+      ruangan: detectedRuangan || 'RUANGAN',
+      satRatio: 0.65
+    },
+    sheets: importedSheets
+  };
+}
 
 function doGet(e) {
-  var profileId = (e && e.parameter && e.parameter.profileId) ? e.parameter.profileId : 'p_default';
-  var props = PropertiesService.getDocumentProperties();
-  var raw = props.getProperty('LOGBOOK_APOTEKER_' + profileId) || props.getProperty('LOGBOOK_APOTEKER_JSON') || '';
-  return ContentService.createTextOutput(JSON.stringify({
-    ok: true,
-    profileId: profileId,
-    data: raw ? JSON.parse(raw) : null
-  })).setMimeType(ContentService.MimeType.JSON);
+  try {
+    var profileId = (e && e.parameter && e.parameter.profileId) ? e.parameter.profileId : 'p_default';
+    var yearHint = (e && e.parameter && e.parameter.year) ? Number(e.parameter.year) : new Date().getFullYear();
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var raw = loadProfileJson_(ss, profileId);
+    if (raw) {
+      return jsonOut_({ ok: true, source: 'db', profileId: profileId, data: JSON.parse(raw) });
+    }
+    // Jika belum pernah "Kirim ke Sheets", otomatis baca tab bulan JANUARI..DESEMBER yg sudah ada!
+    var imported = importExistingTabs_(ss, yearHint);
+    if (imported) {
+      return jsonOut_({ ok: true, source: 'spreadsheet-tabs', profileId: profileId, data: imported });
+    }
+    return jsonOut_({ ok: true, source: 'empty', profileId: profileId, data: null });
+  } catch (err) {
+    return jsonOut_({ ok: false, error: err.message || String(err) });
+  }
+}
+
+function colToLetter_(col) {
+  var temp, letter = '';
+  while (col > 0) {
+    temp = (col - 1) % 26;
+    letter = String.fromCharCode(temp + 65) + letter;
+    col = (col - temp - 1) / 26;
+  }
+  return letter;
 }
 
 function doPost(e) {
-  var payload = JSON.parse(e.postData.contents);
-  var profileId = payload.profileId || 'p_default';
-  var profileTag = (payload.profileName || '').replace(/[\\[\\]\\*\\/\\?\\:\\\\]/g, '').trim().split(' ').slice(0, 2).join(' ');
-  var props = PropertiesService.getDocumentProperties();
-  props.setProperty('LOGBOOK_APOTEKER_' + profileId, JSON.stringify(payload));
+  try {
+    var payload = JSON.parse(e.postData.contents);
+    var profileId = payload.profileId || 'p_default';
+    var profileTag = (payload.profileName || '').replace(/[\\[\\]\\*\\/\\?\\:\\\\]/g, '').trim().split(' ').slice(0, 2).join(' ');
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
 
-  // Tulis juga langsung ke tab sheet per profil & bulan di Google Spreadsheet
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var months = ['JANUARI','FEBRUARI','MARET','APRIL','MEI','JUNI','JULI','AGUSTUS','SEPTEMBER','OKTOBER','NOVEMBER','DESEMBER'];
-  var sheets = payload.sheets || {};
-  Object.keys(sheets).forEach(function(key) {
-    var s = sheets[key];
-    var tabName = (profileTag ? profileTag + ' - ' : '') + months[s.monthIdx] + ' ' + s.year;
-    tabName = tabName.slice(0, 95);
-    var sh = ss.getSheetByName(tabName) || ss.insertSheet(tabName);
-    sh.clear();
-    var days = new Date(s.year, s.monthIdx + 1, 0).getDate();
-    var lastCol = days + 3;
+    // 1. Simpan JSON penuh ke tab tersembunyi _LOGBOOK_DB (aman untuk data besar!)
+    saveProfileJson_(ss, profileId, JSON.stringify(payload));
 
-    sh.getRange(1, 1, 1, lastCol).merge().setValue(s.title).setFontWeight('bold').setHorizontalAlignment('center');
-    sh.getRange(3, 1).setValue('NAMA'); sh.getRange(3, 2).setValue(': ' + s.nama);
-    sh.getRange(4, 1).setValue('RUANGAN'); sh.getRange(4, 2).setValue(': ' + s.ruangan);
-    sh.getRange(5, 1).setValue('BULAN'); sh.getRange(5, 2).setValue(': ' + months[s.monthIdx]);
+    // 2. Tulis juga ke tab bulan yang rapi dengan batch setValues (sangat cepat!)
+    var sheets = payload.sheets || {};
+    var syncedTabs = 0;
+    Object.keys(sheets).forEach(function(key) {
+      var s = sheets[key];
+      var tabName = (profileTag ? profileTag + ' - ' : '') + MONTHS_ID[s.monthIdx] + ' ' + s.year;
+      tabName = tabName.slice(0, 95);
+      var sh = ss.getSheetByName(tabName) || ss.insertSheet(tabName);
+      sh.clear();
 
-    sh.getRange(7, 1, 2, 1).merge().setValue('NO').setFontWeight('bold').setHorizontalAlignment('center').setVerticalAlignment('middle');
-    sh.getRange(7, 2, 2, 1).merge().setValue('URAIAN TUGAS').setFontWeight('bold').setHorizontalAlignment('center').setVerticalAlignment('middle');
-    sh.getRange(7, 3, 1, days).merge().setValue('TANGGAL').setFontWeight('bold').setHorizontalAlignment('center');
-    sh.getRange(7, lastCol, 2, 1).merge().setValue('TOTAL').setFontWeight('bold').setHorizontalAlignment('center').setVerticalAlignment('middle');
+      var days = new Date(s.year, s.monthIdx + 1, 0).getDate();
+      var lastCol = days + 3;
+      var tasks = s.tasks || [];
+      var hSet = {};
+      (s.holidays || []).forEach(function(d){ hSet[d] = true; });
 
-    var hSet = {};
-    (s.holidays || []).forEach(function(d){ hSet[d] = true; });
-    for (var d = 1; d <= days; d++) {
-      var c = sh.getRange(8, 2 + d).setValue(d).setHorizontalAlignment('center').setFontWeight('bold');
-      if (hSet[d]) c.setBackground('#FF0000').setFontColor('#FFFFFF');
-    }
+      // Header judul & identitas
+      sh.getRange(1, 1, 1, lastCol).merge().setValue(s.title || 'LOGBOOK APOTEKER').setFontWeight('bold').setHorizontalAlignment('center');
+      sh.getRange(3, 1, 3, 2).setValues([
+        ['NAMA', ': ' + (s.nama || '')],
+        ['RUANGAN', ': ' + (s.ruangan || '')],
+        ['BULAN', ': ' + MONTHS_ID[s.monthIdx]]
+      ]);
 
-    (s.tasks || []).forEach(function(task, idx) {
-      var r = 9 + idx;
-      sh.getRange(r, 1).setValue(idx + 1).setHorizontalAlignment('center');
-      sh.getRange(r, 2).setValue(task.name).setWrap(true);
-      var sum = 0;
+      // Header tabel
+      sh.getRange(7, 1, 2, 1).merge().setValue('NO').setFontWeight('bold').setHorizontalAlignment('center').setVerticalAlignment('middle');
+      sh.getRange(7, 2, 2, 1).merge().setValue('URAIAN TUGAS').setFontWeight('bold').setHorizontalAlignment('center').setVerticalAlignment('middle');
+      sh.getRange(7, 3, 1, days).merge().setValue('TANGGAL').setFontWeight('bold').setHorizontalAlignment('center');
+      sh.getRange(7, lastCol, 2, 1).merge().setValue('TOTAL').setFontWeight('bold').setHorizontalAlignment('center').setVerticalAlignment('middle');
+
+      var dayRowVals = [];
+      var dayRowBgs = [];
+      var dayRowFgs = [];
       for (var d = 1; d <= days; d++) {
-        var cell = sh.getRange(r, 2 + d).setHorizontalAlignment('center');
-        if (hSet[d]) {
-          cell.setBackground('#FF0000');
-        } else if (task.values && task.values[d] !== null && task.values[d] !== undefined && task.values[d] !== '') {
-          var v = Number(task.values[d]);
-          cell.setValue(v);
-          sum += v;
-        }
+        dayRowVals.push(d);
+        dayRowBgs.push(hSet[d] ? '#FF0000' : '#FFFFFF');
+        dayRowFgs.push(hSet[d] ? '#FFFFFF' : '#000000');
       }
-      sh.getRange(r, lastCol).setValue(sum).setHorizontalAlignment('center').setFontWeight('bold');
+      sh.getRange(8, 3, 1, days)
+        .setValues([dayRowVals])
+        .setBackgrounds([dayRowBgs])
+        .setFontColors([dayRowFgs])
+        .setFontWeight('bold')
+        .setHorizontalAlignment('center');
+
+      // Batch isi baris tugas (1x setValues + 1x setBackgrounds!)
+      if (tasks.length > 0) {
+        var endDayLetter = colToLetter_(2 + days);
+        var gridVals = [];
+        var gridBgs = [];
+        for (var idx = 0; idx < tasks.length; idx++) {
+          var task = tasks[idx];
+          var rNum = 9 + idx;
+          var rowArr = [idx + 1, task.name || ''];
+          var bgArr = ['#FFFFFF', '#FFFFFF'];
+          for (var dd = 1; dd <= days; dd++) {
+            if (hSet[dd]) {
+              rowArr.push('');
+              bgArr.push('#FF0000');
+            } else if (task.values && task.values[dd] !== null && task.values[dd] !== undefined && task.values[dd] !== '') {
+              rowArr.push(Number(task.values[dd]));
+              bgArr.push('#FFFFFF');
+            } else {
+              rowArr.push('');
+              bgArr.push('#FFFFFF');
+            }
+          }
+          rowArr.push('=SUM(C' + rNum + ':' + endDayLetter + rNum + ')');
+          bgArr.push('#FFFFFF');
+          gridVals.push(rowArr);
+          gridBgs.push(bgArr);
+        }
+        sh.getRange(9, 1, tasks.length, lastCol).setValues(gridVals).setBackgrounds(gridBgs);
+        sh.getRange(9, 1, tasks.length, 1).setHorizontalAlignment('center');
+        sh.getRange(9, 2, tasks.length, 1).setWrap(true);
+        sh.getRange(9, 3, tasks.length, days + 1).setHorizontalAlignment('center');
+        sh.getRange(9, lastCol, tasks.length, 1).setFontWeight('bold');
+      }
+
+      sh.getRange(7, 1, 2 + tasks.length, lastCol).setBorder(true, true, true, true, true, true);
+
+      // Tanda tangan
+      var sig = s.signature || {};
+      var sigStart = 9 + tasks.length + 2;
+      var rightCol = Math.max(4, Math.floor(lastCol * 0.55));
+      sh.getRange(sigStart, 2).setValue(sig.leftLabel || '');
+      sh.getRange(sigStart + 1, 2).setValue(sig.leftRole || '');
+      sh.getRange(sigStart + 6, 2).setValue(sig.leftName || '').setFontWeight('bold');
+      sh.getRange(sigStart + 7, 2).setValue(sig.leftNip || '');
+      sh.getRange(sigStart, rightCol).setValue(sig.rightDate || '');
+      sh.getRange(sigStart + 1, rightCol).setValue(sig.rightRole || '');
+      sh.getRange(sigStart + 6, rightCol).setValue(sig.rightName || '').setFontWeight('bold');
+      sh.getRange(sigStart + 7, rightCol).setValue(sig.rightNip || '');
+      syncedTabs++;
     });
 
-    var tableRows = 2 + (s.tasks || []).length;
-    sh.getRange(7, 1, tableRows, lastCol).setBorder(true, true, true, true, true, true);
-
-    var sigStart = 9 + (s.tasks || []).length + 2;
-    sh.getRange(sigStart, 2).setValue(s.signature.leftLabel);
-    sh.getRange(sigStart + 1, 2).setValue(s.signature.leftRole);
-    sh.getRange(sigStart + 6, 2).setValue(s.signature.leftName).setFontWeight('bold');
-    sh.getRange(sigStart + 7, 2).setValue(s.signature.leftNip);
-
-    var rightCol = Math.max(4, Math.floor(lastCol * 0.55));
-    sh.getRange(sigStart, rightCol).setValue(s.signature.rightDate);
-    sh.getRange(sigStart + 1, rightCol).setValue(s.signature.rightRole);
-    sh.getRange(sigStart + 6, rightCol).setValue(s.signature.rightName).setFontWeight('bold');
-    sh.getRange(sigStart + 7, rightCol).setValue(s.signature.rightNip);
-  });
-
-  return ContentService.createTextOutput(JSON.stringify({ ok: true, syncedAt: new Date().toISOString() }))
-    .setMimeType(ContentService.MimeType.JSON);
+    return jsonOut_({ ok: true, profileId: profileId, syncedTabs: syncedTabs, syncedAt: new Date().toISOString() });
+  } catch (err) {
+    return jsonOut_({ ok: false, error: err.message || String(err) });
+  }
 }`;
 
       function renderSyncView() {
@@ -3968,10 +4258,22 @@ function doPost(e) {
       /* -----------------------------------------------------------------------
          GOOGLE SHEETS SYNC (APPS SCRIPT WEB APP) + JSON BACKUP + HTML EXPORT
          ----------------------------------------------------------------------- */
+      function validateSheetsWebAppUrl(url) {
+        if (!url) return 'Masukkan URL Web App Google Apps Script terlebih dahulu.';
+        if (url.includes('docs.google.com/spreadsheets')) {
+          return 'URL ini link Google Sheet biasa, bukan URL Web App Apps Script (harus berawalan https://script.google.com/macros/s/.../exec).';
+        }
+        if (!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/i.test(url)) {
+          return 'Pastikan URL Web App Apps Script benar (berakhiran /exec).';
+        }
+        return null;
+      }
+
       async function pushToGoogleSheets(silent) {
         const url = (appState.sync.sheetsUrl || '').trim();
-        if (!url) {
-          if (!silent) showToast('Masukkan URL Google Apps Script terlebih dahulu.', 'error');
+        const urlErr = validateSheetsWebAppUrl(url);
+        if (urlErr) {
+          if (!silent) showToast(urlErr, 'error');
           return;
         }
         if (!navigator.onLine) {
@@ -3990,22 +4292,33 @@ function doPost(e) {
             headers: { 'Content-Type': 'text/plain;charset=utf-8' },
             body: JSON.stringify(payload)
           });
-          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const rawText = await res.text();
+          let json = null;
+          try { json = JSON.parse(rawText); } catch (e) {}
+          if (!res.ok || !json || json.ok === false) {
+            const detail = (json && json.error)
+              ? json.error
+              : (rawText && rawText.includes('Argument too large'))
+                ? 'Kode Apps Script masih versi lama (kena batas 9KB). Salin kode terbaru lalu Terapkan -> Versi baru.'
+                : ('HTTP ' + res.status + ' (pastikan kode Apps Script versi terbaru & akses "Siapa saja").');
+            throw new Error(detail);
+          }
           appState.sync.pendingChanges = false;
           appState.sync.lastSyncedAt = new Date().toISOString();
           persistState(false);
           updateConnectionAndSyncUI();
-          showToast('Berhasil disinkronkan ke Google Sheets.', 'success');
+          showToast('Berhasil disinkronkan ke Google Sheets (' + (json.syncedTabs || Object.keys(appState.sheets).length) + ' bulan).', 'success');
         } catch (err) {
           console.error('Sync push error:', err);
-          if (!silent) showToast('Gagal mengirim ke Google Sheets. Periksa URL Web App & izin akses "Siapa saja".', 'error');
+          if (!silent) showToast('Gagal mengirim ke Google Sheets: ' + (err.message || 'Periksa URL Web App & izin akses.'), 'error');
         }
       }
 
       async function pullFromGoogleSheets() {
         const url = (appState.sync.sheetsUrl || '').trim();
-        if (!url) {
-          showToast('Masukkan URL Google Apps Script terlebih dahulu.', 'error');
+        const urlErr = validateSheetsWebAppUrl(url);
+        if (urlErr) {
+          showToast(urlErr, 'error');
           return;
         }
         if (!navigator.onLine) {
@@ -4016,13 +4329,22 @@ function doPost(e) {
           showToast('Mengambil data profil dari Google Sheets...');
           const curProf = getCurrentProfile();
           const sep = url.includes('?') ? '&' : '?';
-          const res = await fetch(url + sep + 'profileId=' + encodeURIComponent(curProf ? curProf.id : 'p_default'));
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-          const json = await res.json();
-          if (json && json.ok && json.data && json.data.sheets) {
+          const reqUrl = url + sep + 'profileId=' + encodeURIComponent(curProf ? curProf.id : 'p_default') + '&year=' + encodeURIComponent(appState.activeYear);
+          const res = await fetch(reqUrl);
+          const rawText = await res.text();
+          let json = null;
+          try { json = JSON.parse(rawText); } catch (e) {}
+          if (!res.ok || !json) throw new Error('Respon Apps Script tidak valid (HTTP ' + res.status + ').');
+          if (json.ok === false) throw new Error(json.error || 'Gagal membaca dari Apps Script.');
+
+          if (json.ok && json.data && json.data.sheets && Object.keys(json.data.sheets).length > 0) {
             const currentUrl = appState.sync.sheetsUrl;
             const autoSync = appState.sync.autoSyncOnline;
-            appState = migrateStateV1ToV2(json.data);
+            const prevTemplate = Object.assign({}, appState.template);
+            const mergedData = Object.assign({}, json.data, {
+              template: Object.assign({}, prevTemplate, json.data.template || {})
+            });
+            appState = migrateStateV1ToV2(mergedData);
             appState.sync = {
               sheetsUrl: currentUrl,
               autoSyncOnline: autoSync,
@@ -4031,13 +4353,19 @@ function doPost(e) {
             };
             persistState(false);
             renderAll();
-            showToast('Data profil berhasil dimuat dari Google Sheets.', 'success');
+            const count = Object.keys(appState.sheets).length;
+            showToast(
+              json.source === 'spreadsheet-tabs'
+                ? 'Berhasil membaca ' + count + ' tab bulan langsung dari Google Sheets!'
+                : 'Data profil (' + count + ' bulan) berhasil dimuat dari Google Sheets.',
+              'success'
+            );
           } else {
-            showToast('Belum ada data tersimpan untuk profil ini di Google Sheets.', 'error');
+            showToast('Belum ada data tersimpan untuk profil ini di Google Sheets. Klik "Kirim ke Google Sheets" dulu untuk menyimpan data pertama kali.', 'error');
           }
         } catch (err) {
           console.error('Sync pull error:', err);
-          showToast('Gagal mengambil data dari Google Sheets. Pastikan Web App aktif.', 'error');
+          showToast('Gagal mengambil data dari Google Sheets: ' + (err.message || 'Pastikan Web App aktif.'), 'error');
         }
       }
 
